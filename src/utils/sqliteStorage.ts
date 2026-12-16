@@ -1,6 +1,6 @@
 // 桌面端（Tauri）SQLite 存储适配器
 import Database from '@tauri-apps/plugin-sql'
-import type { BackupData, Diary, Note, Task } from '@/types'
+import type { BackupData, Diary, DiaryImage, Note, Task } from '@/types'
 import type { StorageAdapter } from '@/utils/storage'
 import { tsToDateStr } from '@/utils/time'
 
@@ -38,6 +38,9 @@ interface DiaryRow {
   created_at: number
   updated_at: number
 }
+
+/** diary_images 表行结构（data 为完整 data URL） */
+type DiaryImageRow = DiaryImage
 
 function rowToTask(row: TaskRow): Task {
   return {
@@ -125,6 +128,13 @@ export class SQLiteStorage implements StorageAdapter {
         content TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
+      )
+    `)
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS diary_images (
+        id TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        created_at INTEGER NOT NULL
       )
     `)
     await db.execute(
@@ -376,20 +386,59 @@ export class SQLiteStorage implements StorageAdapter {
     await this.getDb().execute('DELETE FROM diaries WHERE date = $1', [date])
   }
 
+  // ---------- 日记图片 ----------
+
+  async saveDiaryImage(dataUrl: string): Promise<string> {
+    const id = crypto.randomUUID()
+    await this.getDb().execute(
+      'INSERT INTO diary_images (id, data, created_at) VALUES ($1, $2, $3)',
+      [id, dataUrl, Date.now()]
+    )
+    return id
+  }
+
+  async getDiaryImage(id: string): Promise<DiaryImage | null> {
+    const rows = await this.getDb().select<DiaryImageRow[]>(
+      'SELECT * FROM diary_images WHERE id = $1',
+      [id]
+    )
+    return rows.length > 0 ? rows[0] : null
+  }
+
+  async getAllDiaryImageIds(): Promise<string[]> {
+    const rows = await this.getDb().select<{ id: string }[]>(
+      'SELECT id FROM diary_images'
+    )
+    return rows.map((r) => r.id)
+  }
+
+  async getAllDiaryImages(): Promise<DiaryImage[]> {
+    const rows = await this.getDb().select<DiaryImageRow[]>(
+      'SELECT * FROM diary_images ORDER BY created_at ASC'
+    )
+    return rows
+  }
+
+  async deleteDiaryImage(id: string): Promise<void> {
+    await this.getDb().execute('DELETE FROM diary_images WHERE id = $1', [id])
+  }
+
   // ---------- 备份/恢复 ----------
 
   async getAllData(): Promise<BackupData> {
-    const [tasks, notes, diaries] = await Promise.all([
+    const [tasks, notes, diaries, images] = await Promise.all([
       this.getAllTasks(),
       this.getAllNotes(),
-      this.getAllDiaries()
+      this.getAllDiaries(),
+      this.getAllDiaryImages()
     ])
     return {
       version: 1,
       exported_at: Date.now(),
       tasks,
       notes,
-      diaries
+      diaries,
+      images
     }
   }
 
@@ -398,6 +447,7 @@ export class SQLiteStorage implements StorageAdapter {
     await db.execute('DELETE FROM tasks')
     await db.execute('DELETE FROM notes')
     await db.execute('DELETE FROM diaries')
+    await db.execute('DELETE FROM diary_images')
     for (const t of data.tasks) {
       await db.execute(
         `INSERT INTO tasks (id, date, content, completed, created_at, updated_at, order_index, color)
@@ -435,6 +485,12 @@ export class SQLiteStorage implements StorageAdapter {
         `INSERT INTO diaries (date, content, created_at, updated_at)
          VALUES ($1, $2, $3, $4)`,
         [d.date, d.content, d.created_at, d.updated_at]
+      )
+    }
+    for (const img of data.images ?? []) {
+      await db.execute(
+        'INSERT INTO diary_images (id, data, created_at) VALUES ($1, $2, $3)',
+        [img.id, img.data, img.created_at]
       )
     }
   }

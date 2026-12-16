@@ -9,6 +9,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDiaryStore } from '@/stores/diary'
 import { useAppStore } from '@/stores/app'
 import { getStorage } from '@/utils/storage'
+import {
+  IMAGE_REF_REGEX_GLOBAL,
+  loadImageUrl,
+  parseImageSegments,
+  type DiaryContentSegment
+} from '@/utils/diaryImages'
 import DiaryList from '@/components/diary/DiaryList.vue'
 import type { Diary } from '@/types'
 
@@ -87,7 +93,44 @@ const dateTitle = computed(() => {
   }
 })
 
-const contentText = computed(() => browseDiary.value?.content ?? '')
+/** 正文分段（文本 / 图片引用交替），用于图文混排渲染 */
+const contentSegments = computed<DiaryContentSegment[]>(() =>
+  parseImageSegments(browseDiary.value?.content ?? '')
+)
+
+/** 是否没有任何有效内容（无文本也无图片） */
+const isEmptyContent = computed<boolean>(() => {
+  return !contentSegments.value.some(
+    (s) => s.type === 'image' || (s.type === 'text' && s.text.trim() !== '')
+  )
+})
+
+/** 已加载的图片 data URL（id → data URL），浏览多日之间共享缓存 */
+const browseImageUrls = ref<Record<string, string>>({})
+/** 加载失败的图片 id */
+const failedImageIds = ref<Set<string>>(new Set())
+
+// 正文变化时预加载其中引用的图片
+watch(
+  () => browseDiary.value?.content ?? '',
+  (content) => {
+    const ids = new Set<string>()
+    for (const m of content.matchAll(IMAGE_REF_REGEX_GLOBAL)) {
+      ids.add(m[1])
+    }
+    for (const id of ids) {
+      if (browseImageUrls.value[id] || failedImageIds.value.has(id)) continue
+      void loadImageUrl(id)
+        .then((url) => {
+          browseImageUrls.value[id] = url
+        })
+        .catch(() => {
+          failedImageIds.value.add(id)
+        })
+    }
+  },
+  { immediate: true }
+)
 
 // ---------- 列表选中（全局选中日期变化 → 加载全文） ----------
 
@@ -290,12 +333,30 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <!-- 正文 -->
+          <!-- 正文（图文混排：文本块与内联图片交替） -->
           <div v-if="isLoading" class="browse-hint">加载中…</div>
-          <pre
-            v-else-if="contentText"
-            class="browse-content-text"
-          >{{ contentText }}</pre>
+          <template v-else-if="!isEmptyContent">
+            <template v-for="(seg, i) in contentSegments" :key="i">
+              <pre
+                v-if="seg.type === 'text' && seg.text"
+                class="browse-content-text"
+              >{{ seg.text }}</pre>
+              <div v-else-if="seg.type === 'image'" class="browse-image-box">
+                <img
+                  v-if="browseImageUrls[seg.id]"
+                  class="browse-image"
+                  :src="browseImageUrls[seg.id]"
+                  alt="日记图片"
+                  draggable="false"
+                />
+                <span
+                  v-else-if="failedImageIds.has(seg.id)"
+                  class="browse-image-ph is-broken"
+                >图片丢失</span>
+                <span v-else class="browse-image-ph">图片加载中…</span>
+              </div>
+            </template>
+          </template>
           <div v-else class="browse-hint">这一天还没有日记内容</div>
         </div>
       </div>
@@ -463,6 +524,8 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-height: 0;
   padding: 0.75rem 1rem 1rem;
+  /* 图文混排后整块内容在容器内滚动（文本块与图片交替，不再由单个 pre 自行滚动） */
+  overflow-y: auto;
 }
 
 .browse-content-bar {
@@ -513,9 +576,6 @@ onBeforeUnmount(() => {
 }
 
 .browse-content-text {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
   margin: 0;
   padding: 1rem 0.25rem 0.5rem;
   font-family: inherit;
@@ -525,6 +585,34 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   tab-size: 8;
   word-break: break-word;
+}
+
+/* ---------- 内联图片（图文混排） ---------- */
+.browse-image-box {
+  margin: 0.375rem 0;
+}
+.browse-image {
+  display: block;
+  max-width: min(100%, 420px);
+  max-height: 320px;
+  border-radius: 0.625rem;
+  border: 1px solid var(--color-border);
+  box-shadow: var(--glass-shadow);
+}
+.browse-image-ph {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.625rem;
+  border: 1px dashed var(--color-border);
+  font-size: 0.8rem;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+}
+.browse-image-ph.is-broken {
+  border-style: solid;
+  opacity: 0.75;
 }
 
 .browse-hint {

@@ -3,10 +3,11 @@
 // 桌面端（Tauri）使用 plugin-dialog + plugin-fs；
 // PWA 端（浏览器）使用 Blob 下载与隐藏 <input type="file"> 上传。
 // 通过 isTauriEnv() 在运行时分流，动态 import 避免把 Tauri 插件打进 PWA 包。
-import type { BackupData, Diary, Note, Task } from '@/types'
+import type { BackupData, Diary, DiaryImage, Note, Task } from '@/types'
 import { getStorage } from '@/utils/storage'
 import { isTauriEnv } from '@/utils/env'
 import { forceMigrateLegacyTaskColors } from '@/utils/migrate'
+import { IMAGE_REF_REGEX_GLOBAL } from '@/utils/diaryImages'
 
 // ============================================================
 // SubTask 7.4：辅助函数
@@ -77,7 +78,9 @@ export function parseBackupFile(fileContent: string): BackupData | null {
       typeof data.exported_at === 'number' ? data.exported_at : Date.now(),
     tasks: data.tasks as Task[],
     notes: data.notes as Note[],
-    diaries: data.diaries as Diary[]
+    diaries: data.diaries as Diary[],
+    // 图片为可选字段：旧版备份没有，视为无图片
+    images: Array.isArray(data.images) ? (data.images as DiaryImage[]) : undefined
   }
 }
 
@@ -218,7 +221,8 @@ export async function exportJSON(): Promise<void> {
     exported_at: Date.now(),
     tasks: data.tasks,
     notes: data.notes,
-    diaries: data.diaries
+    diaries: data.diaries,
+    images: data.images
   }
   const json = JSON.stringify(backup, null, 2)
   const filename = `qingji-backup-${formatDateForFilename()}.json`
@@ -254,6 +258,13 @@ function generateMarkdown(data: BackupData, dateStr: string): string {
   const lines: string[] = []
   lines.push(`# 轻记数据备份 - ${dateStr}`)
   lines.push('')
+
+  // 图片 id → data URL 映射：日记里的图片引用在 Markdown 中内联为 base64，
+  // 使导出的 .md 在 Typora/VS Code 等查看器中能直接看到图片
+  const imageMap = new Map<string, string>()
+  for (const img of data.images ?? []) {
+    imageMap.set(img.id, img.data)
+  }
 
   // ---------- 任务清单 ----------
   lines.push('## 任务清单')
@@ -310,7 +321,12 @@ function generateMarkdown(data: BackupData, dateStr: string): string {
     lines.push(`### ${d.date}`)
     const content = (d.content ?? '').trim()
     if (content) {
-      lines.push(escapeMarkdownParagraph(content))
+      // 把图片引用替换为内嵌 base64（图片缺失时保留原引用占位）
+      const withImages = content.replace(
+        IMAGE_REF_REGEX_GLOBAL,
+        (ref: string, id: string) => imageMap.get(id) ?? ref
+      )
+      lines.push(escapeMarkdownParagraph(withImages))
     }
     lines.push('')
   }
@@ -402,6 +418,8 @@ export async function importJSON(): Promise<ImportResult> {
 
   return {
     success: true,
-    message: `导入成功：${data.tasks.length} 项任务、${data.notes.length} 篇便签、${data.diaries.length} 篇日记`
+    message: `导入成功：${data.tasks.length} 项任务、${data.notes.length} 篇便签、${data.diaries.length} 篇日记${
+      data.images?.length ? `、${data.images.length} 张图片` : ''
+    }`
   }
 }

@@ -2,6 +2,7 @@
 // 日记列表视图：按月分组显示有日记的日期列表 + 内容预览
 import { computed } from 'vue'
 import type { Diary } from '@/types'
+import { IMAGE_REF_REGEX_GLOBAL, stripImageRefs } from '@/utils/diaryImages'
 
 const props = defineProps<{
   /** 全部日记（含正文） */
@@ -47,9 +48,13 @@ function dayLabel(date: string): string {
 }
 
 function preview(content: string): string {
-  const c = content.trim()
-  if (!c) return ''
-  return c.replace(/\s+/g, ' ')
+  const imageCount = Array.from(content.matchAll(IMAGE_REF_REGEX_GLOBAL)).length
+  const c = stripImageRefs(content).trim()
+  const text = c ? c.replace(/\s+/g, ' ') : ''
+  // 有图片时以 [图片] 标记开头，纯图片日记不再显示“无内容”
+  if (text && imageCount > 0) return `[图片] ${text}`
+  if (imageCount > 0) return '[图片]'
+  return text
 }
 </script>
 

@@ -1,5 +1,5 @@
 // 统一存储抽象接口 + 环境检测 + 适配器单例选择
-import type { BackupData, Diary, Note, Task } from '@/types'
+import type { BackupData, Diary, DiaryImage, Note, Task } from '@/types'
 import { SQLiteStorage } from '@/utils/sqliteStorage'
 import { IndexedDbStorage } from '@/utils/indexedDbStorage'
 import { isTauriEnv } from '@/utils/env'
@@ -33,6 +33,16 @@ export interface StorageAdapter {
   getDiariesPage(limit: number, offset: number): Promise<Diary[]>
   upsertDiary(diary: Omit<Diary, 'created_at' | 'updated_at'> & { date: string }): Promise<Diary>
   deleteDiary(date: string): Promise<void>
+
+  // ---- 日记图片（正文存 qingji-img:// 引用，二进制以 data URL 存本表） ----
+  /** 保存图片，返回生成的 id */
+  saveDiaryImage(dataUrl: string): Promise<string>
+  getDiaryImage(id: string): Promise<DiaryImage | null>
+  /** 全部图片 id（孤儿清理用，轻量查询） */
+  getAllDiaryImageIds(): Promise<string[]>
+  /** 全部图片（备份导出用） */
+  getAllDiaryImages(): Promise<DiaryImage[]>
+  deleteDiaryImage(id: string): Promise<void>
 
   // ---- 备份/恢复 ----
   getAllData(): Promise<BackupData>

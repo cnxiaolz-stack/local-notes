@@ -1,20 +1,22 @@
 // PWA 端（浏览器）IndexedDB 存储适配器，基于 Dexie
 import Dexie from 'dexie'
 import type { EntityTable } from 'dexie'
-import type { BackupData, Diary, Note, Task } from '@/types'
+import type { BackupData, Diary, DiaryImage, Note, Task } from '@/types'
 import type { StorageAdapter } from '@/utils/storage'
 import { tsToDateStr } from '@/utils/time'
 
 /**
- * Dexie 子类：定义三张表。
+ * Dexie 子类：定义四张表。
  * - tasks: 主键 id，索引 date
  * - notes: 主键 id，索引 updated_at / date / archived
  * - diaries: 主键 date
+ * - images: 主键 id（日记粘贴图片，v3 新增）
  */
 class QingJiDB extends Dexie {
   tasks!: EntityTable<Task, 'id'>
   notes!: EntityTable<Note, 'id'>
   diaries!: EntityTable<Diary, 'date'>
+  images!: EntityTable<DiaryImage, 'id'>
 
   constructor() {
     super('qingji')
@@ -28,6 +30,10 @@ class QingJiDB extends Dexie {
       tasks: 'id, date',
       notes: 'id, updated_at, date, archived',
       diaries: 'date'
+    })
+    // v3：新增日记图片表
+    this.version(3).stores({
+      images: 'id'
     })
   }
 }
@@ -216,30 +222,58 @@ export class IndexedDbStorage implements StorageAdapter {
     await getDb().diaries.delete(date)
   }
 
+  // ---------- 日记图片 ----------
+
+  async saveDiaryImage(dataUrl: string): Promise<string> {
+    const id = crypto.randomUUID()
+    await getDb().images.add({ id, data: dataUrl, created_at: Date.now() })
+    return id
+  }
+
+  async getDiaryImage(id: string): Promise<DiaryImage | null> {
+    const item = await getDb().images.get(id)
+    return item ?? null
+  }
+
+  async getAllDiaryImageIds(): Promise<string[]> {
+    return getDb().images.toCollection().primaryKeys()
+  }
+
+  async getAllDiaryImages(): Promise<DiaryImage[]> {
+    return getDb().images.toArray()
+  }
+
+  async deleteDiaryImage(id: string): Promise<void> {
+    await getDb().images.delete(id)
+  }
+
   // ---------- 备份/恢复 ----------
 
   async getAllData(): Promise<BackupData> {
     const db = getDb()
-    const [tasks, notes, diaries] = await Promise.all([
+    const [tasks, notes, diaries, images] = await Promise.all([
       db.tasks.toArray(),
       db.notes.toArray(),
-      db.diaries.toArray()
+      db.diaries.toArray(),
+      db.images.toArray()
     ])
     return {
       version: 1,
       exported_at: Date.now(),
       tasks,
       notes,
-      diaries
+      diaries,
+      images
     }
   }
 
   async replaceAllData(data: BackupData): Promise<void> {
     const db = getDb()
-    await db.transaction('rw', db.tasks, db.notes, db.diaries, async () => {
+    await db.transaction('rw', db.tasks, db.notes, db.diaries, db.images, async () => {
       await db.tasks.clear()
       await db.notes.clear()
       await db.diaries.clear()
+      await db.images.clear()
       await db.tasks.bulkAdd(data.tasks)
       // 便签回填 date 字段（兼容旧备份）
       const notes = data.notes.map((n) => ({
@@ -250,6 +284,7 @@ export class IndexedDbStorage implements StorageAdapter {
       }))
       await db.notes.bulkAdd(notes)
       await db.diaries.bulkAdd(data.diaries)
+      await db.images.bulkAdd(data.images ?? [])
     })
   }
 }

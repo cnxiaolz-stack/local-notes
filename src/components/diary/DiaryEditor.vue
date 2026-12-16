@@ -13,6 +13,8 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { useDiaryStore } from '@/stores/diary'
 import { useAppStore } from '@/stores/app'
 import { formatCreatedDate, formatModifiedDate } from '@/utils/time'
+import { stripImageRefs } from '@/utils/diaryImages'
+import { diaryImagePaste, diaryImageRender } from './diaryImageExtension'
 
 /**
  * 自定义 Tab / Shift+Tab / Backspace / Enter：
@@ -202,7 +204,7 @@ const isToday = computed(() => {
 })
 
 const placeholderText = computed(() =>
-  isToday.value ? '今天发生了什么？记录下来吧…' : '这一天发生了什么？记录下来吧…'
+  isToday.value ? '今天发生了什么？可直接粘贴图片…' : '这一天发生了什么？可直接粘贴图片…'
 )
 
 const createdLabel = computed(() => {
@@ -223,11 +225,11 @@ const saveLabel = computed(() => {
 })
 
 /**
- * 实时字数统计：去除所有空白字符后的字符数。
+ * 实时字数统计：先剔除图片引用（图片不计字数），再去掉所有空白字符后的字符数。
  * 与 draft 联动，输入即更新。
  */
 const charCount = computed(() => {
-  const text = draft.value || ''
+  const text = stripImageRefs(draft.value || '')
   return text.replace(/\s/g, '').length
 })
 
@@ -273,6 +275,9 @@ function createEditor(content: string): EditorView {
       tabKeymap,
       EditorView.lineWrapping,
       cmPlaceholder(placeholderText.value),
+      // 图片粘贴 + qingji-img:// 引用内联渲染
+      diaryImagePaste,
+      diaryImageRender,
       EditorView.contentAttributes.of({ 'aria-label': `${dateLabel.value} 日记` }),
       editorTheme,
       EditorView.updateListener.of((update: ViewUpdate) => {
@@ -622,6 +627,54 @@ function scheduleSavedReset(): void {
 .editor-cm-host :deep(.cm-scroller) {
   flex: 1 1 auto;
   overflow: auto;
+}
+
+/* ---------- 粘贴图片 Widget（DOM 由 CodeMirror 动态创建，需 :deep 穿透） ---------- */
+
+/* 图片容器：引用文本被替换后的落点 */
+.editor-cm-host :deep(.qingji-diary-image) {
+  display: block;
+  margin: 0.5rem 0;
+  max-width: 100%;
+}
+.editor-cm-host :deep(.qingji-diary-image.is-broken) {
+  display: inline;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary);
+  opacity: 0.75;
+}
+
+.editor-cm-host :deep(.qingji-diary-img) {
+  display: none;
+  max-width: min(100%, 420px);
+  max-height: 280px;
+  border-radius: 0.625rem;
+  border: 1px solid var(--color-border);
+  box-shadow: var(--glass-shadow);
+  cursor: default;
+}
+.editor-cm-host :deep(.qingji-diary-img.is-ready) {
+  display: block;
+}
+
+/* 加载占位：轻量骨架 */
+.editor-cm-host :deep(.qingji-diary-image-ph) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.625rem;
+  border: 1px dashed var(--color-border);
+  font-size: 0.8rem;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+}
+.editor-cm-host :deep(.is-loading .qingji-diary-image-ph) {
+  animation: diary-image-pulse 1.2s ease-in-out infinite;
+}
+@keyframes diary-image-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 
 @media (min-width: 768px) {

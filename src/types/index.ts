@@ -52,6 +52,16 @@ export interface Diary {
   updated_at: number
 }
 
+/** 日记图片（粘贴的截图/图片，独立存表，正文只保留引用） */
+export interface DiaryImage {
+  /** uuid */
+  id: string
+  /** 图片数据（完整 data URL，如 data:image/png;base64,...） */
+  data: string
+  /** 创建时间戳(ms) */
+  created_at: number
+}
+
 /** 备份/导入导出数据结构 */
 export interface BackupData {
   /** 数据版本号 */
@@ -64,6 +74,8 @@ export interface BackupData {
   notes: Note[]
   /** 全部日记 */
   diaries: Diary[]
+  /** 全部日记图片（旧版备份没有此字段，导入时视为空） */
+  images?: DiaryImage[]
 }
 
 /** 任务圆圈预设色板 */

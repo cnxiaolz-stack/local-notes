@@ -4,6 +4,7 @@ import App from './App.vue'
 import router from './router'
 import { getStorage } from '@/utils/storage'
 import { migrateLegacyTaskColors } from '@/utils/migrate'
+import { cleanupOrphanImages } from '@/utils/diaryImages'
 import { isTauriEnv } from '@/utils/env'
 import './style.css'
 
@@ -52,5 +53,9 @@ async function cleanupServiceWorker(): Promise<void> {
   }
   await cleanupServiceWorker()
   await migrateLegacyTaskColors()
+  // 清理未被任何日记引用的孤儿图片（删除日记/删掉图片引用后遗留），不阻塞挂载
+  void cleanupOrphanImages().catch((err) =>
+    console.warn('[qingji] 清理孤儿图片失败（可忽略）：', err)
+  )
   app.mount('#app')
 })()
